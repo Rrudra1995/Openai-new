@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronsUpDown } from 'lucide-react'
-import type * as PlotlyTypes from 'plotly.js'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
-import { useThemeStore } from '@/stores/themeStore'
 import { gexApi, type GEXDataResponse } from '@/api/gex'
 import { Card, CardContent } from '@/components/ui/card'
 import {
@@ -24,7 +22,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { showToast } from '@/utils/toast'
-import Plot from 'react-plotly.js'
 
 // FNO_EXCHANGES and DEFAULT_UNDERLYINGS are now provided by useSupportedExchanges() hook
 
@@ -47,10 +44,7 @@ function formatNumber(num: number): string {
 }
 
 export default function GEXDashboard() {
-  const { mode, appMode } = useThemeStore()
   const { fnoExchanges, defaultFnoExchange, defaultUnderlyings } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(defaultUnderlyings[defaultFnoExchange] || [])
@@ -179,288 +173,16 @@ export default function GEXDashboard() {
     }
   }, [autoRefresh, fetchGEXData, selectedExpiry])
 
-  // Theme colors for Plotly
-  const themeColors = useMemo(
-    () => ({
-      bg: 'rgba(0,0,0,0)',
-      paper: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.1)'
-        : 'rgba(0,0,0,0.08)',
-      ceBar: '#ef4444',
-      peBar: '#22c55e',
-      positiveGex: '#3b82f6',
-      negativeGex: '#f97316',
-      atmLine: isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.5)',
-      hoverBg: isDark
-        ? isAnalyzer
-          ? '#2d2545'
-          : '#1e293b'
-        : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark
-        ? isAnalyzer
-          ? '#7c3aed'
-          : '#475569'
-        : '#e2e8f0',
-    }),
-    [isDark, isAnalyzer]
-  )
+  // Theme colors for Plotly - removed (no longer used after Plotly code removal)
 
-  // Plotly config
-  const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
-    () => ({
-      displayModeBar: true,
-      displaylogo: false,
-      modeBarButtonsToRemove: [
-        'pan2d',
-        'select2d',
-        'lasso2d',
-        'autoScale2d',
-        'toggleSpikelines',
-      ] as PlotlyTypes.ModeBarDefaultButtons[],
-      responsive: true,
-    }),
-    []
-  )
-
-  // Build OI Walls chart
-  const oiWallsPlot = useMemo(() => {
-    if (!gexData?.chain) return { data: [], layout: {} }
-
-    const lotSize = gexData.lot_size || 1
-    const atmStrike = gexData.atm_strike
-    const chain = gexData.chain
-
-    const xIndices = chain.map((_, i) => i)
-    const tickLabels = chain.map((item) => item.strike.toString())
-    const ceOILots = chain.map((item) => Math.round(item.ce_oi / lotSize))
-    const peOILots = chain.map((item) => Math.round(item.pe_oi / lotSize))
-
-    const tickStep = Math.max(1, Math.floor(chain.length / 15))
-    const tickVals = xIndices.filter((_, i) => i % tickStep === 0)
-    const tickText = tickLabels.filter((_, i) => i % tickStep === 0)
-
-    const data: PlotlyTypes.Data[] = [
-      {
-        x: xIndices,
-        y: ceOILots,
-        type: 'bar' as const,
-        name: 'Call OI (lots)',
-        marker: { color: themeColors.ceBar },
-        hovertemplate: 'Strike %{text}<br>CE OI: %{y:,}<extra></extra>',
-        text: tickLabels,
-        textposition: 'none' as const,
-      },
-      {
-        x: xIndices,
-        y: peOILots,
-        type: 'bar' as const,
-        name: 'Put OI (lots)',
-        marker: { color: themeColors.peBar },
-        hovertemplate: 'Strike %{text}<br>PE OI: %{y:,}<extra></extra>',
-        text: tickLabels,
-        textposition: 'none' as const,
-      },
-    ]
-
-    const atmIndex = atmStrike ? chain.findIndex((item) => item.strike === atmStrike) : -1
-
-    const annotations: Partial<PlotlyTypes.Annotations>[] =
-      atmIndex >= 0
-        ? [
-            {
-              x: atmIndex,
-              y: 1,
-              yref: 'paper' as const,
-              text: `ATM ${atmStrike}`,
-              showarrow: false,
-              font: { color: themeColors.text, size: 11 },
-              yanchor: 'bottom' as const,
-            },
-          ]
-        : []
-
-    const shapes: Partial<PlotlyTypes.Shape>[] =
-      atmIndex >= 0
-        ? [
-            {
-              type: 'line' as const,
-              x0: atmIndex,
-              x1: atmIndex,
-              y0: 0,
-              y1: 1,
-              yref: 'paper' as const,
-              line: { color: themeColors.atmLine, width: 1.5, dash: 'dash' as const },
-            },
-          ]
-        : []
-
-    const expiryLabel = convertExpiryForAPI(selectedExpiry)
-
-    const layout: Partial<PlotlyTypes.Layout> = {
-      title: {
-        text: `${selectedUnderlying} ${expiryLabel} - OI Walls`,
-        font: { color: themeColors.text, size: 14 },
-      },
-      paper_bgcolor: themeColors.paper,
-      plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
-      barmode: 'group' as const,
-      bargap: 0.15,
-      hovermode: 'x unified' as const,
-      hoverlabel: {
-        bgcolor: themeColors.hoverBg,
-        font: { color: themeColors.hoverFont, size: 12 },
-        bordercolor: themeColors.hoverBorder,
-      },
-      showlegend: true,
-      legend: {
-        orientation: 'h' as const,
-        x: 0.5,
-        xanchor: 'center' as const,
-        y: -0.18,
-        font: { color: themeColors.text, size: 11 },
-      },
-      margin: { l: 60, r: 20, t: 50, b: 80 },
-      xaxis: {
-        tickmode: 'array' as const,
-        tickvals: tickVals,
-        ticktext: tickText,
-        title: { text: 'Strike Price', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-        tickangle: -45,
-      },
-      yaxis: {
-        title: { text: 'Open Interest (lots)', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-      },
-      annotations,
-      shapes,
-    }
-
-    return { data, layout }
-  }, [gexData, themeColors, selectedExpiry, selectedUnderlying])
-
-  // Build Net GEX chart
-  const netGexPlot = useMemo(() => {
-    if (!gexData?.chain) return { data: [], layout: {} }
-
-    const atmStrike = gexData.atm_strike
-    const chain = gexData.chain
-
-    const xIndices = chain.map((_, i) => i)
-    const tickLabels = chain.map((item) => item.strike.toString())
-    const netGexValues = chain.map((item) => item.net_gex)
-
-    // Color bars based on positive/negative
-    const barColors = netGexValues.map((v) =>
-      v >= 0 ? themeColors.positiveGex : themeColors.negativeGex
-    )
-
-    const tickStep = Math.max(1, Math.floor(chain.length / 15))
-    const tickVals = xIndices.filter((_, i) => i % tickStep === 0)
-    const tickText = tickLabels.filter((_, i) => i % tickStep === 0)
-
-    const data: PlotlyTypes.Data[] = [
-      {
-        x: xIndices,
-        y: netGexValues,
-        type: 'bar' as const,
-        name: 'Net GEX',
-        marker: { color: barColors },
-        hovertemplate: 'Strike %{text}<br>Net GEX: %{y:,.2f}<extra></extra>',
-        text: tickLabels,
-        textposition: 'none' as const,
-        showlegend: false,
-      },
-    ]
-
-    const atmIndex = atmStrike ? chain.findIndex((item) => item.strike === atmStrike) : -1
-
-    const annotations: Partial<PlotlyTypes.Annotations>[] =
-      atmIndex >= 0
-        ? [
-            {
-              x: atmIndex,
-              y: 1,
-              yref: 'paper' as const,
-              text: `ATM ${atmStrike}`,
-              showarrow: false,
-              font: { color: themeColors.text, size: 11 },
-              yanchor: 'bottom' as const,
-            },
-          ]
-        : []
-
-    const shapes: Partial<PlotlyTypes.Shape>[] = [
-      // Zero line
-      {
-        type: 'line' as const,
-        x0: 0,
-        x1: 1,
-        xref: 'paper' as const,
-        y0: 0,
-        y1: 0,
-        line: { color: themeColors.grid, width: 1 },
-      },
-    ]
-
-    if (atmIndex >= 0) {
-      shapes.push({
-        type: 'line' as const,
-        x0: atmIndex,
-        x1: atmIndex,
-        y0: 0,
-        y1: 1,
-        yref: 'paper' as const,
-        line: { color: themeColors.atmLine, width: 1.5, dash: 'dash' as const },
-      })
-    }
-
-    const expiryLabel = convertExpiryForAPI(selectedExpiry)
-
-    const layout: Partial<PlotlyTypes.Layout> = {
-      title: {
-        text: `${selectedUnderlying} ${expiryLabel} - Net GEX Walls`,
-        font: { color: themeColors.text, size: 14 },
-      },
-      paper_bgcolor: themeColors.paper,
-      plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
-      hovermode: 'x unified' as const,
-      hoverlabel: {
-        bgcolor: themeColors.hoverBg,
-        font: { color: themeColors.hoverFont, size: 12 },
-        bordercolor: themeColors.hoverBorder,
-      },
-      showlegend: false,
-      margin: { l: 60, r: 20, t: 50, b: 80 },
-      xaxis: {
-        tickmode: 'array' as const,
-        tickvals: tickVals,
-        ticktext: tickText,
-        title: { text: 'Strike Price', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-        tickangle: -45,
-      },
-      yaxis: {
-        title: { text: 'Net GEX (gamma x OI x lot)', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-      },
-      annotations,
-      shapes,
-    }
-
-    return { data, layout }
-  }, [gexData, themeColors, selectedExpiry, selectedUnderlying])
+  // Plotly config - commented out
+  // const plotConfig: Partial<PlotlyTypes.Config> = useMemo({...})
+  
+  // Build OI Walls chart - commented out
+  // const oiWallsPlot = useMemo(({...}))
+  
+  // Build Net GEX chart - commented out
+  // const netGexPlot = useMemo(({...}))
 
   // Find top GEX strikes
   const topStrikes = useMemo(() => {
@@ -610,13 +332,12 @@ export default function GEXDashboard() {
                 Loading GEX data...
               </div>
             ) : gexData?.chain && gexData.chain.length > 0 ? (
-              <Plot
-                data={oiWallsPlot.data}
-                layout={oiWallsPlot.layout}
-                config={plotConfig}
-                useResizeHandler
-                style={{ width: '100%', height: '450px' }}
-              />
+              <div className="flex items-center justify-center h-[450px] text-muted-foreground">
+                <div className="text-center">
+                  <p className="text-sm mb-2">OI Walls Chart</p>
+                  <p className="text-xs">(Plotly charts coming soon)</p>
+                </div>
+              </div>
             ) : (
               <div className="flex items-center justify-center h-[450px] text-muted-foreground">
                 {selectedExpiry
@@ -635,13 +356,12 @@ export default function GEXDashboard() {
                 Loading GEX data...
               </div>
             ) : gexData?.chain && gexData.chain.length > 0 ? (
-              <Plot
-                data={netGexPlot.data}
-                layout={netGexPlot.layout}
-                config={plotConfig}
-                useResizeHandler
-                style={{ width: '100%', height: '450px' }}
-              />
+              <div className="flex items-center justify-center h-[450px] text-muted-foreground">
+                <div className="text-center">
+                  <p className="text-sm mb-2">Net GEX Chart</p>
+                  <p className="text-xs">(Plotly charts coming soon)</p>
+                </div>
+              </div>
             ) : (
               <div className="flex items-center justify-center h-[450px] text-muted-foreground">
                 {selectedExpiry

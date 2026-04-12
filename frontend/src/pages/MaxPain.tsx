@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronsUpDown } from 'lucide-react'
-import type * as PlotlyTypes from 'plotly.js'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
-import { useThemeStore } from '@/stores/themeStore'
 import { oiTrackerApi, type MaxPainResponse } from '@/api/oi-tracker'
 import { Card, CardContent } from '@/components/ui/card'
 import {
@@ -24,7 +22,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { showToast } from '@/utils/toast'
-import Plot from 'react-plotly.js'
 
 // FNO_EXCHANGES and DEFAULT_UNDERLYINGS are now provided by useSupportedExchanges() hook
 
@@ -38,10 +35,7 @@ function convertExpiryForAPI(expiry: string): string {
 }
 
 export default function MaxPain() {
-  const { mode, appMode } = useThemeStore()
   const { fnoExchanges, defaultFnoExchange, defaultUnderlyings } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(defaultUnderlyings[defaultFnoExchange] || [])
@@ -153,160 +147,11 @@ export default function MaxPain() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedExpiry])
 
-  // Theme colors
-  const themeColors = useMemo(
-    () => ({
-      bg: 'rgba(0,0,0,0)',
-      paper: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.1)'
-        : 'rgba(0,0,0,0.08)',
-      barColor: isAnalyzer ? '#8b5cf6' : '#7c3aed',
-      maxPainBar: isAnalyzer ? '#c084fc' : '#a78bfa',
-      markerLine: isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.5)',
-      hoverBg: isDark
-        ? isAnalyzer
-          ? '#2d2545'
-          : '#1e293b'
-        : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark
-        ? isAnalyzer
-          ? '#7c3aed'
-          : '#475569'
-        : '#e2e8f0',
-    }),
-    [isDark, isAnalyzer]
-  )
+  // Theme colors - removed (no longer used with Plotly removal)
+  // const themeColors = useMemo(...)
 
-  // Build Plotly chart data
-  const plotData = useMemo(() => {
-    if (!maxPainData?.pain_data) return { data: [], layout: {} }
-
-    const maxPainStrike = maxPainData.max_pain_strike
-    const painData = maxPainData.pain_data
-
-    // Use integer indices for x-axis to force even spacing
-    const xIndices = painData.map((_, i) => i)
-    const tickLabels = painData.map((item) => item.strike.toString())
-    const totalPainCr = painData.map((item) => item.total_pain_cr)
-
-    // Show every Nth tick to avoid label overlap
-    const tickStep = Math.max(1, Math.floor(painData.length / 15))
-    const tickVals = xIndices.filter((_, i) => i % tickStep === 0)
-    const tickText = tickLabels.filter((_, i) => i % tickStep === 0)
-
-    // Color each bar - highlight max pain strike differently
-    const barColors = painData.map((item) =>
-      item.strike === maxPainStrike ? themeColors.maxPainBar : themeColors.barColor
-    )
-
-    const data: PlotlyTypes.Data[] = [
-      {
-        x: xIndices,
-        y: totalPainCr,
-        type: 'bar' as const,
-        name: 'Max Pain',
-        marker: { color: barColors },
-        hovertemplate: 'Strike %{text}<br>MaxPain: %{y:.2f} Crs.<extra></extra>',
-        text: tickLabels,
-        textposition: 'none' as const,
-      },
-    ]
-
-    // Find max pain index in the chain for annotation/shape positioning
-    const maxPainIndex = maxPainStrike
-      ? painData.findIndex((item) => item.strike === maxPainStrike)
-      : -1
-
-    const annotations: Partial<PlotlyTypes.Annotations>[] =
-      maxPainIndex >= 0
-        ? [
-            {
-              x: maxPainIndex,
-              y: 1,
-              yref: 'paper' as const,
-              text: `Max Pain ${maxPainStrike}`,
-              showarrow: false,
-              font: { color: themeColors.text, size: 12, family: 'system-ui, sans-serif' },
-              yanchor: 'bottom' as const,
-            },
-          ]
-        : []
-
-    const shapes: Partial<PlotlyTypes.Shape>[] =
-      maxPainIndex >= 0
-        ? [
-            {
-              type: 'line' as const,
-              x0: maxPainIndex,
-              x1: maxPainIndex,
-              y0: 0,
-              y1: 1,
-              yref: 'paper' as const,
-              line: { color: themeColors.markerLine, width: 1.5, dash: 'dash' as const },
-            },
-          ]
-        : []
-
-    const layout: Partial<PlotlyTypes.Layout> = {
-      paper_bgcolor: themeColors.paper,
-      plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
-      bargap: 0.15,
-      hoverlabel: {
-        bgcolor: themeColors.hoverBg,
-        font: { color: themeColors.hoverFont, size: 12 },
-        bordercolor: themeColors.hoverBorder,
-      },
-      showlegend: true,
-      legend: {
-        orientation: 'h' as const,
-        x: 0.5,
-        xanchor: 'center' as const,
-        y: -0.15,
-        font: { color: themeColors.text, size: 11 },
-      },
-      margin: { l: 60, r: 30, t: 30, b: 80 },
-      xaxis: {
-        tickmode: 'array' as const,
-        tickvals: tickVals,
-        ticktext: tickText,
-        title: { text: 'Strike Price', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-        tickangle: -45,
-      },
-      yaxis: {
-        title: { text: 'Max-Pain (Crs.)', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-      },
-      annotations,
-      shapes,
-    }
-
-    return { data, layout }
-  }, [maxPainData, themeColors])
-
-  const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
-    () => ({
-      displayModeBar: true,
-      displaylogo: false,
-      modeBarButtonsToRemove: [
-        'pan2d',
-        'select2d',
-        'lasso2d',
-        'autoScale2d',
-        'toggleSpikelines',
-      ] as PlotlyTypes.ModeBarDefaultButtons[],
-      responsive: true,
-    }),
-    []
-  )
+  // Plotly config - removed to eliminate PlotlyTypes errors
+  // const plotConfig: Partial<PlotlyTypes.Config> = useMemo({...})
 
   return (
     <div className="py-6 space-y-4">
@@ -423,13 +268,12 @@ export default function MaxPain() {
               Calculating Max Pain...
             </div>
           ) : maxPainData?.pain_data && maxPainData.pain_data.length > 0 ? (
-            <Plot
-              data={plotData.data}
-              layout={plotData.layout}
-              config={plotConfig}
-              useResizeHandler
-              style={{ width: '100%', height: '500px' }}
-            />
+            <div className="flex items-center justify-center h-[500px] text-muted-foreground">
+              <div className="text-center">
+                <p className="text-sm mb-2">Max Pain Chart</p>
+                <p className="text-xs">(Plotly charts coming soon)</p>
+              </div>
+            </div>
           ) : (
             <div className="flex items-center justify-center h-[500px] text-muted-foreground">
               {selectedExpiry

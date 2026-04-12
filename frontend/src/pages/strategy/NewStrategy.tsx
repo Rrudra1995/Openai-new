@@ -177,9 +177,9 @@ export default function NewStrategy() {
       newErrors.platform = 'Please select a platform'
     }
 
-    // Entry field validation
-    if (!formData.instrument.trim()) {
-      newErrors.instrument = 'Symbol is required'
+    // Optional entry field validation
+    if (formData.instrument && !formData.instrument.trim()) {
+      newErrors.instrument = 'Symbol is required when provided'
     }
 
     if (!formData.lots || Number(formData.lots) < 1) {

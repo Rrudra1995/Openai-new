@@ -1,5 +1,6 @@
 import { Download, Loader2, RefreshCw, Settings2, TrendingDown, TrendingUp } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { io, type Socket } from 'socket.io-client'
 import { tradingApi } from '@/api/trading'
 import { Badge } from '@/components/ui/badge'
 import { showToast } from '@/utils/toast'
@@ -90,6 +91,9 @@ export default function TradeBook() {
   })
   const [settingsOpen, setSettingsOpen] = useState(false)
 
+  // Socket ref for real-time updates
+  const socketRef = useRef<Socket | null>(null)
+
   // Filter trades
   const filteredTrades = useMemo(() => {
     return trades.filter((trade) => {
@@ -147,7 +151,7 @@ export default function TradeBook() {
 
   useEffect(() => {
     fetchTrades()
-    const interval = setInterval(() => fetchTrades(), 10000)
+    const interval = setInterval(() => fetchTrades(), 5000)
     return () => clearInterval(interval)
   }, [fetchTrades])
 
@@ -158,6 +162,45 @@ export default function TradeBook() {
     })
     return () => unsubscribe()
   }, [fetchTrades])
+
+  // SocketIO connection for real-time trade updates
+  useEffect(() => {
+    if (!apiKey) return
+
+    // Connect to socket server
+    const protocol = window.location.protocol
+    const host = window.location.hostname
+    const port = window.location.port
+
+    socketRef.current = io(`${protocol}//${host}:${port}`, {
+      transports: ['polling'],
+      upgrade: false,
+    })
+
+    const socket = socketRef.current
+
+    // Listen for order events that might result in trades
+    socket.on('order_event', () => {
+      // Delay slightly to allow trade to be recorded
+      setTimeout(() => fetchTrades(true), 2000)
+    })
+
+    socket.on('modify_order_event', () => {
+      setTimeout(() => fetchTrades(true), 2000)
+    })
+
+    socket.on('cancel_order_event', () => {
+      setTimeout(() => fetchTrades(true), 2000)
+    })
+
+    socket.on('webhook_signal_event', () => {
+      setTimeout(() => fetchTrades(true), 2000)
+    })
+
+    return () => {
+      socket.disconnect()
+    }
+  }, [apiKey, fetchTrades])
 
   const exportToCSV = () => {
     if (filteredTrades.length === 0) {

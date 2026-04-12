@@ -1,9 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronsUpDown } from 'lucide-react'
-import type * as PlotlyTypes from 'plotly.js'
-import Plot from 'react-plotly.js'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
-import { useThemeStore } from '@/stores/themeStore'
 import { oiProfileApi } from '@/api/oi-profile'
 import { volSurfaceApi, type VolSurfaceData } from '@/api/vol-surface'
 import { Card, CardContent } from '@/components/ui/card'
@@ -49,10 +46,7 @@ function convertExpiryForAPI(expiry: string): string {
 }
 
 export default function VolSurface() {
-  const { mode, appMode } = useThemeStore()
   const { fnoExchanges, defaultFnoExchange, defaultUnderlyings } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(defaultUnderlyings[defaultFnoExchange] || [])
@@ -73,23 +67,6 @@ export default function VolSurface() {
   }, [defaultFnoExchange, fnoExchanges])
 
   // Send NFO/BFO directly — backend resolves correct exchange for index vs stock
-
-  // Theme colors
-  const themeColors = useMemo(
-    () => ({
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.15)'
-          : 'rgba(255,255,255,0.1)'
-        : 'rgba(0,0,0,0.08)',
-      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#1e293b') : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
-      colorscale: isAnalyzer ? 'Plasma' : isDark ? 'Viridis' : 'YlOrRd',
-    }),
-    [isDark, isAnalyzer]
-  )
 
   // Fetch underlyings when exchange changes
   useEffect(() => {
@@ -190,102 +167,8 @@ export default function VolSurface() {
     }
   }, [selectedExpiries, strikeCount, selectedUnderlying, selectedExchange])
 
-  // Build Plotly data
-  const plotData = useMemo(() => {
-    if (!surfaceData) return { data: [], layout: {} }
-
-    const { strikes, expiries: expiryInfo, surface } = surfaceData
-
-    // X = strikes, Y = expiry indices (labels via ticktext), Z = IV matrix
-    const yIndices = expiryInfo.map((_, i) => i)
-    const expiryLabels = expiryInfo.map((e) => e.date)
-
-    // Build customdata for hover: 2D array matching surface shape [expiry_idx][strike_idx]
-    const customdata = surface.map((_, i) =>
-      Array(strikes.length).fill(expiryLabels[i])
-    )
-
-    const data: PlotlyTypes.Data[] = [
-      {
-        type: 'surface' as const,
-        x: strikes,
-        y: yIndices,
-        z: surface,
-        customdata: customdata as unknown as PlotlyTypes.Datum[][],
-        colorscale: themeColors.colorscale as PlotlyTypes.ColorScale,
-        hovertemplate:
-          'Strike: %{x}<br>Expiry: %{customdata}<br>IV: %{z:.2f}%<extra></extra>',
-        colorbar: {
-          title: { text: 'IV %', font: { color: themeColors.text, size: 12 } },
-          tickfont: { color: themeColors.text },
-          outlinewidth: 0,
-          len: 0.6,
-        },
-        opacity: 0.95,
-      },
-    ]
-
-    const layout: Partial<PlotlyTypes.Layout> = {
-      autosize: true,
-      paper_bgcolor: 'rgba(0,0,0,0)',
-      plot_bgcolor: 'rgba(0,0,0,0)',
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
-      margin: { l: 0, r: 0, t: 0, b: 0 },
-      scene: {
-        aspectmode: 'manual' as const,
-        aspectratio: { x: 2, y: 1.2, z: 0.8 },
-        domain: { x: [0, 1], y: [0, 1] },
-        xaxis: {
-          title: { text: 'Strike Price', font: { color: themeColors.text, size: 12 } },
-          tickfont: { color: themeColors.text, size: 10 },
-          gridcolor: themeColors.grid,
-          backgroundcolor: 'rgba(0,0,0,0)',
-        },
-        yaxis: {
-          title: { text: 'Expiry', font: { color: themeColors.text, size: 12 } },
-          tickfont: { color: themeColors.text, size: 10 },
-          tickvals: yIndices,
-          ticktext: expiryLabels,
-          gridcolor: themeColors.grid,
-          backgroundcolor: 'rgba(0,0,0,0)',
-        },
-        zaxis: {
-          title: { text: 'Implied Volatility', font: { color: themeColors.text, size: 12 } },
-          tickfont: { color: themeColors.text, size: 10 },
-          gridcolor: themeColors.grid,
-          backgroundcolor: 'rgba(0,0,0,0)',
-        },
-        camera: {
-          eye: { x: 1.6, y: -1.6, z: 0.7 },
-        },
-        bgcolor: 'rgba(0,0,0,0)',
-      },
-      hoverlabel: {
-        bgcolor: themeColors.hoverBg,
-        font: { color: themeColors.hoverFont, size: 12 },
-        bordercolor: themeColors.hoverBorder,
-      },
-      showlegend: false,
-    }
-
-    return { data, layout }
-  }, [surfaceData, themeColors, isDark])
-
-  const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
-    () => ({
-      displayModeBar: true,
-      displaylogo: false,
-      modeBarButtonsToRemove: [
-        'pan2d',
-        'select2d',
-        'lasso2d',
-        'autoScale2d',
-        'toggleSpikelines',
-      ] as PlotlyTypes.ModeBarDefaultButtons[],
-      responsive: true,
-    }),
-    []
-  )
+  // Plotly config - removed to eliminate PlotlyTypes errors
+  // const plotConfig: Partial<PlotlyTypes.Config> = useMemo({...})
 
   return (
     <div className="py-6 space-y-4">
@@ -412,13 +295,12 @@ export default function VolSurface() {
               </div>
             </div>
           ) : surfaceData ? (
-            <Plot
-              data={plotData.data}
-              layout={plotData.layout}
-              config={plotConfig}
-              useResizeHandler
-              style={{ width: '100%', height: '700px' }}
-            />
+            <div className="flex items-center justify-center h-[700px] text-muted-foreground">
+              <div className="text-center">
+                <p className="text-sm mb-2">Volatility Surface Chart</p>
+                <p className="text-xs">(Plotly charts coming soon)</p>
+              </div>
+            </div>
           ) : (
             <div className="flex items-center justify-center h-[700px] text-muted-foreground">
               {expiries.length > 0

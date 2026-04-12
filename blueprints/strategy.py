@@ -9,6 +9,7 @@ import uuid
 from collections import deque
 from datetime import datetime, time
 from time import time
+from types import SimpleNamespace
 
 import pytz
 import requests
@@ -50,10 +51,62 @@ from database.strategy_db import (
 )
 from database.symbol import enhanced_search_symbols
 from limiter import limiter
+from extensions import socketio
 from utils.logging import get_logger
 from utils.session import check_session_validity, is_session_valid
 
 logger = get_logger(__name__)
+
+
+def log_webhook_validation_error(strategy, webhook_id, data, message, status="error"):
+    """Log a webhook validation failure for an existing strategy."""
+    if not strategy:
+        return
+
+    try:
+        create_webhook_signal(
+            strategy_id=strategy.id,
+            webhook_id=webhook_id,
+            symbol=data.get("symbol", "") if isinstance(data, dict) else "",
+            action=(data.get("action", "") or "").upper() if isinstance(data, dict) else "",
+            position_size=(
+                int(data.get("position_size"))
+                if isinstance(data, dict) and data.get("position_size") is not None
+                else None
+            ),
+            payload=json.dumps(data or {}),
+            status=status,
+            error_message=message,
+        )
+    except Exception as log_error:
+        logger.exception(f"Error logging webhook validation failure: {str(log_error)}")
+
+
+def emit_webhook_signal_event(signal):
+    """Emit a websocket event when a webhook signal is logged."""
+    try:
+        socketio.emit(
+            "webhook_signal_event",
+            {
+                "strategy_id": signal.strategy_id,
+                "webhook_id": signal.webhook_id,
+                "symbol": signal.symbol,
+                "action": signal.action,
+                "position_size": signal.position_size,
+                "status": signal.status,
+            },
+        )
+    except Exception as e:
+        logger.exception(f"Error emitting webhook signal event: {str(e)}")
+
+
+_original_create_webhook_signal = create_webhook_signal
+
+def create_webhook_signal(*args, **kwargs):
+    signal = _original_create_webhook_signal(*args, **kwargs)
+    if signal:
+        emit_webhook_signal_event(signal)
+    return signal
 
 # Rate limiting configuration
 WEBHOOK_RATE_LIMIT = os.getenv("WEBHOOK_RATE_LIMIT", "100 per minute")
@@ -89,6 +142,101 @@ EXCHANGE_PRODUCTS = {
 # Default values
 DEFAULT_EXCHANGE = "NSE"
 DEFAULT_PRODUCT = "MIS"
+
+
+def normalize_symbol_string(symbol: str) -> str:
+    """Normalize webhook symbols for strategy mapping lookups."""
+    symbol = (symbol or "").strip().upper()
+    if not symbol:
+        return ""
+
+    # Remove exchange prefix if present
+    if ":" in symbol:
+        symbol = symbol.split(":", 1)[1]
+
+    # Remove common suffixes used by Amibroker / Indian exchanges
+    for suffix in ["-EQ", "-INDEX", " EQ", " INDEX"]:
+        if symbol.endswith(suffix):
+            symbol = symbol[: -len(suffix)]
+            break
+
+    return symbol.strip()
+
+
+def find_symbol_mapping(strategy_id: int, webhook_symbol: str):
+    """Find a strategy symbol mapping using flexible symbol normalization."""
+    mappings = get_symbol_mappings(strategy_id)
+    normalized = normalize_symbol_string(webhook_symbol)
+
+    for mapping in mappings:
+        if mapping.symbol.strip().upper() == webhook_symbol.strip().upper():
+            return mapping
+
+    for mapping in mappings:
+        if normalize_symbol_string(mapping.symbol) == normalized:
+            return mapping
+
+    return None
+
+
+def normalize_webhook_exchange(exchange: str) -> str:
+    exchange = (exchange or "").strip().upper()
+    return exchange if exchange in VALID_EXCHANGES else DEFAULT_EXCHANGE
+
+
+def normalize_webhook_product(exchange: str, product: str) -> str:
+    product = (product or "").strip().upper()
+    if product in EXCHANGE_PRODUCTS.get(exchange, []):
+        return product
+    return DEFAULT_PRODUCT
+
+
+def parse_webhook_symbol_and_exchange(symbol: str, data: dict):
+    symbol = (symbol or "").strip().upper()
+    exchange = (data.get("exchange") or "").strip().upper()
+
+    if ":" in symbol:
+        parts = symbol.split(":", 1)
+        candidate_exchange = parts[0].strip().upper()
+        if candidate_exchange in VALID_EXCHANGES:
+            exchange = candidate_exchange
+            symbol = parts[1].strip().upper()
+
+    exchange = normalize_webhook_exchange(exchange)
+    return exchange, symbol
+
+
+def build_fallback_mapping(data: dict, strategy):
+    exchange, symbol = parse_webhook_symbol_and_exchange(data.get("symbol", ""), data)
+    symbol = normalize_symbol_string(symbol)
+    product = normalize_webhook_product(exchange, data.get("product"))
+
+    quantity = None
+    if "quantity" in data and data["quantity"] is not None:
+        try:
+            quantity = int(float(data["quantity"]))
+        except (ValueError, TypeError):
+            quantity = None
+
+    if quantity is None and strategy.trading_mode == "BOTH":
+        try:
+            position_size = float(data.get("position_size", 0))
+            quantity = abs(int(position_size)) if position_size != 0 else 0
+        except (ValueError, TypeError):
+            quantity = None
+
+    # For fallback mapping, we need at least a valid symbol and exchange
+    # Quantity can be determined later based on order type
+    if not symbol or not exchange:
+        return None
+
+    return SimpleNamespace(
+        symbol=symbol,
+        exchange=exchange,
+        product_type=product,
+        quantity=quantity,
+    )
+
 
 # Separate queues for different order types
 regular_order_queue = queue.Queue()  # For placeorder (up to 10/sec)
@@ -1003,7 +1151,9 @@ def api_get_webhook_signals():
         strategy_ids = [s.id for s in user_strategies]
         
         if not strategy_ids:
-            return jsonify({"status": "success", "data": {"signals": []}})
+            empty_response = jsonify({"status": "success", "data": {"signals": []}})
+            empty_response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            return empty_response
         
         # Get webhook signals for user's strategies
         limit = int(request.args.get('limit', 50))
@@ -1029,7 +1179,9 @@ def api_get_webhook_signals():
                 "payload": signal.payload
             })
         
-        return jsonify({"status": "success", "data": {"signals": signals_data}})
+        response = jsonify({"status": "success", "data": {"signals": signals_data}})
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        return response
     except Exception as e:
         logger.exception(f"Error getting webhook signals: {str(e)}")
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -1190,6 +1342,12 @@ def webhook(webhook_id):
 
         missing_fields = [field for field in required_fields if field not in data]
         if missing_fields:
+            log_webhook_validation_error(
+                strategy,
+                webhook_id,
+                data,
+                f"Missing required fields: {', '.join(missing_fields)}",
+            )
             return jsonify({"error": f"Missing required fields: {', '.join(missing_fields)}"}), 400
 
         # Validate action based on trading mode
@@ -1198,26 +1356,56 @@ def webhook(webhook_id):
 
         if strategy.trading_mode == "LONG":
             if action not in ["BUY", "SELL"]:
+                log_webhook_validation_error(
+                    strategy,
+                    webhook_id,
+                    data,
+                    "Invalid action for LONG mode. Use BUY to enter, SELL to exit",
+                )
                 return jsonify(
                     {"error": "Invalid action for LONG mode. Use BUY to enter, SELL to exit"}
                 ), 400
             use_smart_order = action == "SELL"
         elif strategy.trading_mode == "SHORT":
             if action not in ["BUY", "SELL"]:
+                log_webhook_validation_error(
+                    strategy,
+                    webhook_id,
+                    data,
+                    "Invalid action for SHORT mode. Use SELL to enter, BUY to exit",
+                )
                 return jsonify(
                     {"error": "Invalid action for SHORT mode. Use SELL to enter, BUY to exit"}
                 ), 400
             use_smart_order = action == "BUY"
         else:  # BOTH mode
             if action not in ["BUY", "SELL"]:
+                log_webhook_validation_error(
+                    strategy,
+                    webhook_id,
+                    data,
+                    "Invalid action. Use BUY or SELL",
+                )
                 return jsonify({"error": "Invalid action. Use BUY or SELL"}), 400
 
             # Validate position size based on action
             if action == "BUY" and position_size < 0:
+                log_webhook_validation_error(
+                    strategy,
+                    webhook_id,
+                    data,
+                    "For BUY orders in BOTH mode, position_size must be >= 0",
+                )
                 return jsonify(
                     {"error": "For BUY orders in BOTH mode, position_size must be >= 0"}
                 ), 400
             if action == "SELL" and position_size > 0:
+                log_webhook_validation_error(
+                    strategy,
+                    webhook_id,
+                    data,
+                    "For SELL orders in BOTH mode, position_size must be <= 0",
+                )
                 return jsonify(
                     {"error": "For SELL orders in BOTH mode, position_size must be <= 0"}
                 ), 400
@@ -1227,12 +1415,19 @@ def webhook(webhook_id):
             # - SELL with position_size=0 means exit LONG position
             use_smart_order = position_size == 0
 
-        # Get symbol mapping
-        mapping = next(
-            (m for m in get_symbol_mappings(strategy.id) if m.symbol == data["symbol"]), None
-        )
+        # Get symbol mapping, allowing normalized lookup for Amibroker symbols
+        mapping = find_symbol_mapping(strategy.id, data["symbol"])
         if not mapping:
-            return jsonify({"error": f"No mapping found for symbol {data['symbol']}"}), 400
+            mapping = build_fallback_mapping(data, strategy)
+            if not mapping:
+                return jsonify(
+                    {
+                        "error": (
+                            "No mapping found for symbol {symbol} and no fallback order data was provided. "
+                            "Send exchange/product/quantity or add a symbol mapping for this strategy."
+                        ).format(symbol=data.get("symbol", ""))
+                    }
+                ), 400
 
         # Get API key from database
         api_key = get_api_key_for_tradingview(strategy.user_id)
@@ -1283,7 +1478,18 @@ def webhook(webhook_id):
                 endpoint = "placesmartorder"
             else:
                 # For regular orders, use absolute value of position_size if provided, otherwise use mapping quantity
-                quantity = abs(position_size) if position_size != 0 else mapping.quantity
+                # For fallback mappings, use quantity from webhook data if mapping.quantity is None
+                if position_size != 0:
+                    quantity = abs(position_size)
+                elif mapping.quantity is not None:
+                    quantity = mapping.quantity
+                else:
+                    # Fallback: try to get quantity from webhook data
+                    quantity = data.get("quantity", 1)  # Default to 1 if not specified
+                    try:
+                        quantity = int(float(quantity))
+                    except (ValueError, TypeError):
+                        quantity = 1
                 payload.update({"quantity": str(quantity)})
                 endpoint = "placeorder"
 

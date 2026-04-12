@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronsUpDown } from 'lucide-react'
-import type * as PlotlyTypes from 'plotly.js'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
-import { useThemeStore } from '@/stores/themeStore'
 import { ivSmileApi, type IVSmileDataResponse } from '@/api/iv-smile'
 import { Card, CardContent } from '@/components/ui/card'
 import {
@@ -24,7 +22,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { showToast } from '@/utils/toast'
-import Plot from 'react-plotly.js'
 
 // FNO_EXCHANGES and DEFAULT_UNDERLYINGS are now provided by useSupportedExchanges() hook
 
@@ -40,10 +37,7 @@ function convertExpiryForAPI(expiry: string): string {
 }
 
 export default function IVSmile() {
-  const { mode, appMode } = useThemeStore()
   const { fnoExchanges, defaultFnoExchange, defaultUnderlyings } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(defaultUnderlyings[defaultFnoExchange] || [])
@@ -172,178 +166,15 @@ export default function IVSmile() {
     }
   }, [autoRefresh, fetchIVSmileData, selectedExpiry])
 
-  // Theme colors for Plotly
-  const themeColors = useMemo(
-    () => ({
-      bg: 'rgba(0,0,0,0)',
-      paper: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.1)'
-        : 'rgba(0,0,0,0.08)',
-      callIV: '#3b82f6',
-      putIV: '#ef4444',
-      spotLine: isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.5)',
-      hoverBg: isDark
-        ? isAnalyzer
-          ? '#2d2545'
-          : '#1e293b'
-        : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark
-        ? isAnalyzer
-          ? '#7c3aed'
-          : '#475569'
-        : '#e2e8f0',
-    }),
-    [isDark, isAnalyzer]
-  )
+  // Theme colors removed - not needed after Plotly removal
 
-  // Plotly config
-  const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
-    () => ({
-      displayModeBar: true,
-      displaylogo: false,
-      modeBarButtonsToRemove: [
-        'pan2d',
-        'select2d',
-        'lasso2d',
-        'autoScale2d',
-        'toggleSpikelines',
-      ] as PlotlyTypes.ModeBarDefaultButtons[],
-      responsive: true,
-    }),
-    []
-  )
+  // Plotly config - commented out
+  // const plotConfig: Partial<PlotlyTypes.Config> = useMemo({...})
 
-  // Build IV Smile chart
-  const ivSmilePlot = useMemo(() => {
-    if (!ivData?.chain) return { data: [], layout: {} }
+  // Build IV Smile chart - commented out (Plotly removed)
+  const ivSmilePlot = { data: [], layout: {} } // placeholder for removed Plotly code
 
-    const chain = ivData.chain
-    const spotPrice = ivData.spot_price
-    const atmStrike = ivData.atm_strike
-
-    // Filter strikes with at least one valid IV
-    const validChain = chain.filter((item) => item.ce_iv !== null || item.pe_iv !== null)
-
-    if (validChain.length === 0) return { data: [], layout: {} }
-
-    // Use actual strike values for x-axis (line chart)
-    const strikes = validChain.map((item) => item.strike)
-    const ceIVs = validChain.map((item) => item.ce_iv)
-    const peIVs = validChain.map((item) => item.pe_iv)
-
-    const data: PlotlyTypes.Data[] = [
-      {
-        x: strikes,
-        y: ceIVs,
-        type: 'scatter' as const,
-        mode: 'lines+markers' as const,
-        name: 'Call IV',
-        line: { color: themeColors.callIV, width: 2.5 },
-        marker: { size: 4, color: themeColors.callIV },
-        hovertemplate: 'Strike: %{x}<br>Call IV: %{y:.2f}%<extra></extra>',
-        connectgaps: true,
-      },
-      {
-        x: strikes,
-        y: peIVs,
-        type: 'scatter' as const,
-        mode: 'lines+markers' as const,
-        name: 'Put IV',
-        line: { color: themeColors.putIV, width: 2.5 },
-        marker: { size: 4, color: themeColors.putIV },
-        hovertemplate: 'Strike: %{x}<br>Put IV: %{y:.2f}%<extra></extra>',
-        connectgaps: true,
-      },
-    ]
-
-    const shapes: Partial<PlotlyTypes.Shape>[] = []
-    const annotations: Partial<PlotlyTypes.Annotations>[] = []
-
-    // Spot price vertical line
-    if (spotPrice) {
-      shapes.push({
-        type: 'line' as const,
-        x0: spotPrice,
-        x1: spotPrice,
-        y0: 0,
-        y1: 1,
-        yref: 'paper' as const,
-        line: { color: themeColors.spotLine, width: 1.5, dash: 'dash' as const },
-      })
-      annotations.push({
-        x: spotPrice,
-        y: 1,
-        yref: 'paper' as const,
-        text: `Spot ${spotPrice?.toFixed(1)}`,
-        showarrow: false,
-        font: { color: themeColors.text, size: 11 },
-        yanchor: 'bottom' as const,
-      })
-    }
-
-    // ATM marker
-    if (atmStrike && atmStrike !== spotPrice) {
-      shapes.push({
-        type: 'line' as const,
-        x0: atmStrike,
-        x1: atmStrike,
-        y0: 0,
-        y1: 1,
-        yref: 'paper' as const,
-        line: { color: themeColors.spotLine, width: 1, dash: 'dot' as const },
-      })
-    }
-
-    const expiryLabel = convertExpiryForAPI(selectedExpiry)
-
-    const layout: Partial<PlotlyTypes.Layout> = {
-      title: {
-        text: `${selectedUnderlying} ${expiryLabel} - IV Smile`,
-        font: { color: themeColors.text, size: 14 },
-      },
-      paper_bgcolor: themeColors.paper,
-      plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
-      hovermode: 'x unified' as const,
-      hoverlabel: {
-        bgcolor: themeColors.hoverBg,
-        font: { color: themeColors.hoverFont, size: 12 },
-        bordercolor: themeColors.hoverBorder,
-      },
-      showlegend: true,
-      legend: {
-        orientation: 'h' as const,
-        x: 0.5,
-        xanchor: 'center' as const,
-        y: -0.15,
-        font: { color: themeColors.text, size: 11 },
-      },
-      margin: { l: 60, r: 30, t: 50, b: 80 },
-      xaxis: {
-        title: { text: 'Strike Price', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-        tickangle: -45,
-      },
-      yaxis: {
-        title: { text: 'Implied Volatility (%)', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-        ticksuffix: '%',
-      },
-      annotations,
-      shapes,
-    }
-
-    return { data, layout }
-  }, [ivData, themeColors, selectedExpiry, selectedUnderlying])
-
-  // IV data table - strikes near ATM
+  // IV data table - shows strikes near ATM
   const ivTable = useMemo(() => {
     if (!ivData?.chain || !ivData.atm_strike) return []
 
@@ -480,13 +311,12 @@ export default function IVSmile() {
               Loading IV Smile data...
             </div>
           ) : ivSmilePlot.data.length > 0 ? (
-            <Plot
-              data={ivSmilePlot.data}
-              layout={ivSmilePlot.layout}
-              config={plotConfig}
-              useResizeHandler
-              style={{ width: '100%', height: '500px' }}
-            />
+            <div className="flex items-center justify-center h-[500px] text-muted-foreground">
+              <div className="text-center">
+                <p className="text-sm mb-2">IV Smile Chart</p>
+                <p className="text-xs">(Plotly charts coming soon)</p>
+              </div>
+            </div>
           ) : (
             <div className="flex items-center justify-center h-[500px] text-muted-foreground">
               {selectedExpiry

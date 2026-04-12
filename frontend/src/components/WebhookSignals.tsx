@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { io, type Socket } from 'socket.io-client'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -30,12 +31,18 @@ export default function WebhookSignals() {
   const [signals, setSignals] = useState<WebhookSignal[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const socketRef = useRef<Socket | null>(null)
 
   const fetchSignals = async () => {
     try {
       setIsLoading(true)
-      const response = await fetch('/strategy/api/webhook-signals?limit=20', {
+      const response = await fetch(`/strategy/api/webhook-signals?limit=20&_=${Date.now()}`, {
+        cache: 'no-store',
         credentials: 'include',
+        headers: {
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
       })
 
       if (response.status === 401) {
@@ -63,6 +70,27 @@ export default function WebhookSignals() {
     // Refresh every 30 seconds
     const interval = setInterval(fetchSignals, 30000)
     return () => clearInterval(interval)
+  }, [])
+
+  useEffect(() => {
+    if (socketRef.current) return
+
+    const protocol = window.location.protocol
+    const host = window.location.hostname
+    const port = window.location.port
+    const socketUrl = `${protocol}//${host}${port ? `:${port}` : ''}`
+    socketRef.current = io(socketUrl, {
+      transports: ['polling'],
+      upgrade: false,
+    })
+
+    const socket = socketRef.current
+    socket.on('webhook_signal_event', fetchSignals)
+
+    return () => {
+      socket.off('webhook_signal_event', fetchSignals)
+      socket.disconnect()
+    }
   }, [])
 
   const getStatusIcon = (status: string) => {

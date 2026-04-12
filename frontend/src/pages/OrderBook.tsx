@@ -9,7 +9,8 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { io, type Socket } from 'socket.io-client'
 import { showToast } from '@/utils/toast'
 import { type QuotesData, tradingApi } from '@/api/trading'
 import {
@@ -124,6 +125,9 @@ export default function OrderBook() {
     product: 'MIS' as string,
   })
 
+  // Socket ref for real-time updates
+  const socketRef = useRef<Socket | null>(null)
+
   // Filter orders based on status
   const filteredOrders = useMemo(() => {
     if (statusFilter.length === 0) return orders
@@ -175,7 +179,7 @@ export default function OrderBook() {
 
   useEffect(() => {
     fetchOrders()
-    const interval = setInterval(() => fetchOrders(), 10000)
+    const interval = setInterval(() => fetchOrders(), 5000)
     return () => clearInterval(interval)
   }, [fetchOrders])
 
@@ -186,6 +190,48 @@ export default function OrderBook() {
     })
     return () => unsubscribe()
   }, [fetchOrders])
+
+  // SocketIO connection for real-time order updates
+  useEffect(() => {
+    if (!apiKey) return
+
+    // Connect to socket server
+    const protocol = window.location.protocol
+    const host = window.location.hostname
+    const port = window.location.port
+
+    socketRef.current = io(`${protocol}//${host}:${port}`, {
+      transports: ['polling'],
+      upgrade: false,
+    })
+
+    const socket = socketRef.current
+
+    // Listen for order events and refresh data
+    socket.on('order_event', () => {
+      fetchOrders(true)
+    })
+
+    socket.on('modify_order_event', () => {
+      fetchOrders(true)
+    })
+
+    socket.on('cancel_order_event', () => {
+      fetchOrders(true)
+    })
+
+    socket.on('webhook_signal_event', () => {
+      fetchOrders(true)
+    })
+
+    socket.on('order_notification', () => {
+      fetchOrders(true)
+    })
+
+    return () => {
+      socket.disconnect()
+    }
+  }, [apiKey, fetchOrders])
 
   const handleCancelOrder = async (orderid: string) => {
     try {

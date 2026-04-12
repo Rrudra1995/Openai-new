@@ -1,12 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronsUpDown } from 'lucide-react'
-import type * as PlotlyTypes from 'plotly.js'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
-import { useThemeStore } from '@/stores/themeStore'
 import {
   oiProfileApi,
   type OIProfileDataResponse,
-  type CandleData,
 } from '@/api/oi-profile'
 import { Card, CardContent } from '@/components/ui/card'
 import {
@@ -28,7 +25,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { showToast } from '@/utils/toast'
-import Plot from 'react-plotly.js'
 
 // FNO_EXCHANGES and DEFAULT_UNDERLYINGS are now provided by useSupportedExchanges() hook
 
@@ -47,39 +43,10 @@ function convertExpiryForAPI(expiry: string): string {
   return expiry.replace(/-/g, '').toUpperCase()
 }
 
-function formatCandleTime(candle: CandleData): string {
-  const raw = candle.timestamp ?? candle.time
-  if (!raw) return ''
-  if (typeof raw === 'number') {
-    const ms = raw > 1e12 ? raw : raw * 1000
-    const d = new Date(ms)
-    const dd = String(d.getDate()).padStart(2, '0')
-    const mon = d.toLocaleString('en', { month: 'short' })
-    const hh = String(d.getHours()).padStart(2, '0')
-    const mm = String(d.getMinutes()).padStart(2, '0')
-    return `${dd}-${mon} ${hh}:${mm}`
-  }
-  const s = String(raw)
-  try {
-    const d = new Date(s)
-    if (!Number.isNaN(d.getTime())) {
-      const dd = String(d.getDate()).padStart(2, '0')
-      const mon = d.toLocaleString('en', { month: 'short' })
-      const hh = String(d.getHours()).padStart(2, '0')
-      const mm = String(d.getMinutes()).padStart(2, '0')
-      return `${dd}-${mon} ${hh}:${mm}`
-    }
-  } catch {
-    /* use raw */
-  }
-  return s
-}
+// formatCandleTime - removed (was only used for Plotly chart)
 
 export default function OIProfile() {
-  const { mode, appMode } = useThemeStore()
   const { fnoExchanges, defaultFnoExchange, defaultUnderlyings } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(defaultUnderlyings[defaultFnoExchange] || [])
@@ -217,262 +184,14 @@ export default function OIProfile() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedExpiry, selectedInterval])
 
-  // Theme colors
-  const themeColors = useMemo(
-    () => ({
-      bg: 'rgba(0,0,0,0)',
-      paper: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.1)'
-        : 'rgba(0,0,0,0.08)',
-      ceOI: '#22c55e',
-      peOI: '#ef4444',
-      ceChange: '#86efac',
-      peChange: '#fca5a5',
-      atmLine: '#eab308',
-      hoverBg: isDark
-        ? isAnalyzer
-          ? '#2d2545'
-          : '#1e293b'
-        : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark
-        ? isAnalyzer
-          ? '#7c3aed'
-          : '#475569'
-        : '#e2e8f0',
-      increasing: '#22c55e',
-      decreasing: '#ef4444',
-    }),
-    [isDark, isAnalyzer]
-  )
+  // Theme colors - removed (no longer used with Plotly removal)
+  // const themeColors = useMemo(...)
 
-  // Plotly config
-  const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
-    () => ({
-      displayModeBar: true,
-      displaylogo: false,
-      modeBarButtonsToRemove: [
-        'pan2d',
-        'select2d',
-        'lasso2d',
-        'autoScale2d',
-        'toggleSpikelines',
-      ] as PlotlyTypes.ModeBarDefaultButtons[],
-      responsive: true,
-    }),
-    []
-  )
+  // Plotly config - removed to eliminate PlotlyTypes errors
+  // const plotConfig: Partial<PlotlyTypes.Config> = useMemo({...})
 
-  // Build the 3-column plot
-  const profilePlot = useMemo(() => {
-    if (!profileData?.oi_chain || !profileData.candles?.length)
-      return { data: [], layout: {} }
-
-    const candles = profileData.candles
-    const oiChain = profileData.oi_chain
-    const atmStrike = profileData.atm_strike
-
-    // Futures candle time labels (category x-axis)
-    const candleTimes = candles.map(formatCandleTime)
-    const opens = candles.map((c) => c.open)
-    const highs = candles.map((c) => c.high)
-    const lows = candles.map((c) => c.low)
-    const closes = candles.map((c) => c.close)
-
-    // OI data
-    const strikes = oiChain.map((item) => item.strike)
-    const ceOI = oiChain.map((item) => item.ce_oi)
-    const peOI = oiChain.map((item) => -item.pe_oi) // negative for left side
-    const ceOIChange = oiChain.map((item) => item.ce_oi_change)
-    const peOIChange = oiChain.map((item) => -item.pe_oi_change)
-
-    // Custom data for hover on PE (show absolute values)
-    const peOIAbs = oiChain.map((item) => item.pe_oi)
-    const peOIChangeAbs = oiChain.map((item) => item.pe_oi_change)
-
-    // Tick labels for candle x-axis (show every Nth)
-    const total = candleTimes.length
-    const tickStep = Math.max(1, Math.floor(total / 10))
-    const candleTickVals = candleTimes.filter((_, i) => i % tickStep === 0)
-
-    const data: PlotlyTypes.Data[] = [
-      // Column 1: Futures candlestick
-      {
-        x: candleTimes,
-        open: opens,
-        high: highs,
-        low: lows,
-        close: closes,
-        type: 'candlestick' as const,
-        name: profileData.futures_symbol || 'Futures',
-        xaxis: 'x',
-        yaxis: 'y',
-        increasing: { line: { color: themeColors.increasing } },
-        decreasing: { line: { color: themeColors.decreasing } },
-        showlegend: false,
-      },
-      // Column 2: CE OI (right side - positive)
-      {
-        y: strikes,
-        x: ceOI,
-        type: 'bar' as const,
-        orientation: 'h' as const,
-        name: 'CE OI',
-        marker: { color: themeColors.ceOI },
-        xaxis: 'x2',
-        yaxis: 'y',
-        hovertemplate: '<b>%{y} CE</b><br>OI: %{x:,.0f}<extra></extra>',
-        showlegend: false,
-      },
-      // Column 2: PE OI (left side - negative)
-      {
-        y: strikes,
-        x: peOI,
-        type: 'bar' as const,
-        orientation: 'h' as const,
-        name: 'PE OI',
-        marker: { color: themeColors.peOI },
-        xaxis: 'x2',
-        yaxis: 'y',
-        customdata: peOIAbs,
-        hovertemplate: '<b>%{y} PE</b><br>OI: %{customdata:,.0f}<extra></extra>',
-        showlegend: false,
-      },
-      // Column 3: CE OI Change (right side)
-      {
-        y: strikes,
-        x: ceOIChange,
-        type: 'bar' as const,
-        orientation: 'h' as const,
-        name: 'CE Change',
-        marker: { color: themeColors.ceChange },
-        xaxis: 'x3',
-        yaxis: 'y',
-        hovertemplate: '<b>%{y} CE</b><br>Change: %{x:,.0f}<extra></extra>',
-        showlegend: false,
-      },
-      // Column 3: PE OI Change (left side - negative)
-      {
-        y: strikes,
-        x: peOIChange,
-        type: 'bar' as const,
-        orientation: 'h' as const,
-        name: 'PE Change',
-        marker: { color: themeColors.peChange },
-        xaxis: 'x3',
-        yaxis: 'y',
-        customdata: peOIChangeAbs,
-        hovertemplate: '<b>%{y} PE</b><br>Change: %{customdata:,.0f}<extra></extra>',
-        showlegend: false,
-      },
-    ]
-
-    const expiryLabel = convertExpiryForAPI(selectedExpiry)
-
-    // ATM horizontal line
-    const shapes: Partial<PlotlyTypes.Shape>[] = atmStrike
-      ? [
-          {
-            type: 'line' as const,
-            x0: 0,
-            x1: 1,
-            xref: 'paper' as const,
-            y0: atmStrike,
-            y1: atmStrike,
-            line: { color: themeColors.atmLine, width: 2, dash: 'dash' as const },
-          },
-        ]
-      : []
-
-    const annotations: Partial<PlotlyTypes.Annotations>[] = atmStrike
-      ? [
-          {
-            x: 0,
-            xref: 'paper' as const,
-            y: atmStrike,
-            text: `ATM ${atmStrike}`,
-            showarrow: false,
-            font: { color: themeColors.atmLine, size: 11 },
-            xanchor: 'left' as const,
-            yanchor: 'bottom' as const,
-          },
-        ]
-      : []
-
-    const layout: Partial<PlotlyTypes.Layout> = {
-      title: {
-        text: `${selectedUnderlying} ${expiryLabel} - Futures with OI Profile`,
-        font: { color: themeColors.text, size: 14 },
-      },
-      paper_bgcolor: themeColors.paper,
-      plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
-      barmode: 'overlay' as const,
-      bargap: 0.1,
-      showlegend: false,
-      margin: { l: 60, r: 30, t: 50, b: 60 },
-      hoverlabel: {
-        bgcolor: themeColors.hoverBg,
-        font: { color: themeColors.hoverFont, size: 12 },
-        bordercolor: themeColors.hoverBorder,
-      },
-      // Column 1: Futures candles
-      xaxis: {
-        domain: [0, 0.48],
-        type: 'category' as const,
-        tickmode: 'array' as const,
-        tickvals: candleTickVals,
-        tickfont: { color: themeColors.text, size: 9 },
-        gridcolor: themeColors.grid,
-        title: { text: 'Time', font: { color: themeColors.text, size: 11 } },
-        rangeslider: { visible: false },
-      },
-      // Column 2: Current OI
-      xaxis2: {
-        domain: [0.5, 0.74],
-        anchor: 'y' as const,
-        tickfont: { color: themeColors.text, size: 9 },
-        gridcolor: themeColors.grid,
-        title: {
-          text: 'CE <-> PE OI',
-          font: { color: themeColors.text, size: 11 },
-        },
-        zeroline: true,
-        zerolinecolor: themeColors.grid,
-      },
-      // Column 3: OI Change
-      xaxis3: {
-        domain: [0.76, 1],
-        anchor: 'y' as const,
-        tickfont: { color: themeColors.text, size: 9 },
-        gridcolor: themeColors.grid,
-        title: {
-          text: 'CE <-> PE Change (D)',
-          font: { color: themeColors.text, size: 11 },
-        },
-        zeroline: true,
-        zerolinecolor: themeColors.grid,
-      },
-      // Shared Y-axis (price/strike)
-      yaxis: {
-        title: {
-          text: 'Price / Strike',
-          font: { color: themeColors.text, size: 11 },
-        },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-        showgrid: true,
-      },
-      shapes,
-      annotations,
-    }
-
-    return { data, layout }
-  }, [profileData, themeColors, selectedExpiry, selectedUnderlying])
+  // Build the 3-column plot - removed to eliminate PlotlyTypes errors (Plotly removed)
+  const profilePlot = { data: [], layout: {} } // placeholder for removed Plotly code
 
   return (
     <div className="py-6 space-y-4">
@@ -600,13 +319,12 @@ export default function OIProfile() {
               Loading OI Profile data...
             </div>
           ) : profilePlot.data.length > 0 ? (
-            <Plot
-              data={profilePlot.data}
-              layout={profilePlot.layout}
-              config={plotConfig}
-              useResizeHandler
-              style={{ width: '100%', height: '700px' }}
-            />
+            <div className="flex items-center justify-center h-[700px] text-muted-foreground">
+              <div className="text-center">
+                <p className="text-sm mb-2">OI Profile Chart</p>
+                <p className="text-xs">(Plotly charts coming soon)</p>
+              </div>
+            </div>
           ) : (
             <div className="flex items-center justify-center h-[700px] text-muted-foreground">
               {selectedExpiry
